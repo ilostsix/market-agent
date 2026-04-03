@@ -1,0 +1,1 @@
+{ "name": "market-agent", "version": "1.0.0", "main": "agent.js", "scripts": { "start": "node agent.js" }, "dependencies": { "node-cron": "^3.0.0", "discord.js": "^14.0.0", "@anthropic-ai/sdk": "^0.20.0", "dotenv": "^16.0.0" } }

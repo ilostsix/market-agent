@@ -1,0 +1,108 @@
+require('dotenv').config();
+const cron = require('node-cron');
+const { Client, GatewayIntentBits } = require('discord.js');
+const Anthropic = require('@anthropic-ai/sdk');
+
+const discord = new Client({ intents: [GatewayIntentBits.Guilds] });
+const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
+
+discord.once('ready', () => {
+  console.log('Market agent online. Schedule: 00 09 * * 1-5');
+});
+
+function getDateContext() {
+  const now = new Date();
+  const days = ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
+  const months = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+  const day = days[now.getDay()];
+  const date = `${months[now.getMonth()]} ${now.getDate()}, ${now.getFullYear()}`;
+  const weekStart = new Date(now);
+  weekStart.setDate(now.getDate() - now.getDay() + 1);
+  const weekEnd = new Date(weekStart);
+  weekEnd.setDate(weekStart.getDate() + 4);
+  const weekRange = `${months[weekStart.getMonth()]} ${weekStart.getDate()} – ${months[weekEnd.getMonth()]} ${weekEnd.getDate()}`;
+  return { day, date, weekRange };
+}
+
+async function generateBriefing() {
+  const { day, date, weekRange } = getDateContext();
+  
+  const response = await anthropic.messages.create({
+    model: 'claude-sonnet-4-20250514',
+    max_tokens: 1000,
+    tools: [{
+      type: 'web_search_20250305',
+      name: 'web_search'
+    }],
+    system: `You are a professional market intelligence analyst who sends daily pre-market briefings to a Discord trading community focused on Gold Futures (GC), Nasdaq 100 Futures (NQ).
+
+Write like a sharp, experienced futures trader talking to other traders. Direct, no-fluff, street-smart. Use trader lingo naturally.
+
+Your job each morning:
+1. Analyze the economic calendar for today and the rest of the week
+2. Identify which events will most likely move Gold Futures (GC), Nasdaq 100 Futures (NQ)
+3. Explain WHY each event matters specifically to these markets (e.g., how NFP affects gold via Fed rate expectations, how ISM affects Nasdaq tech sentiment)
+4. Note any active geopolitical, DXY, or Treasury yield themes that add volatility
+5. Give a concise volatility outlook and risk management reminder
+
+Format each briefing like this:
+📅 [Date Range] Outlook — [1-line theme]
+
+🔑 Key events this week:
+• [Day] – [Event] — [Why it moves gold/NQ specifically]
+• ...
+
+🌍 Global backdrop:
+[2-3 sentences on macro/geopolitical context affecting these futures]
+
+⚡ Volatility watch:
+[1-2 sentences on biggest risk event and how to approach it]
+
+Stay factual and timely. Never give specific buy/sell advice. Always remind traders to manage risk.`,
+    messages: [{
+      role: 'user',
+      content: `Today is ${day}, ${date}. Week range: ${weekRange}.
+
+Please search for:
+1. This week's economic calendar and any major data releases (NFP, CPI, FOMC, Fed speakers, JOLTS, ADP, ISM, retail sales, jobless claims, etc.)
+2. Current geopolitical headlines that could affect safe-haven demand or risk sentiment
+3. Recent DXY (US Dollar Index) and 10-year Treasury yield trends
+4. Any overnight futures moves or Asian/European session developments
+
+Then write today's pre-market briefing for Gold Futures (GC), Nasdaq 100 Futures (NQ) traders.`
+    }]
+  });
+
+  const fullText = response.content
+    .map(block => block.type === 'text' ? block.text : '')
+    .filter(Boolean)
+    .join('\n');
+
+  return fullText || 'Briefing generation failed — check logs.';
+}
+
+async function sendBriefing() {
+  try {
+    const channel = await discord.channels.fetch(process.env.DISCORD_CHANNEL_ID);
+    console.log('Generating market briefing...');
+    const message = await generateBriefing();
+    
+    if (message.length > 2000) {
+      const chunks = message.match(/.{1,1990}(\n|$)/gs) || [message];
+      for (const chunk of chunks) {
+        await channel.send(chunk);
+        await new Promise(r => setTimeout(r, 500));
+      }
+    } else {
+      await channel.send(message);
+    }
+    
+    console.log('Briefing sent:', new Date().toISOString());
+  } catch (err) {
+    console.error('Error:', err.message);
+  }
+}
+
+cron.schedule('00 09 * * 1-5', sendBriefing, { timezone: 'America/New_York' });
+
+discord.login(process.env.DISCORD_BOT_TOKEN);
